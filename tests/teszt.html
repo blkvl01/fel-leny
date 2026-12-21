@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="hu"><head><meta charset="utf-8"><title>Fél lény, ellenőrzés</title><link rel="icon" href="data:,"></head>
+<body><pre id="out">Fut</pre>
+<script type="module">
+// Nyisd meg helyi kiszolgálóról: python -m http.server, majd /tests/teszt.html
+import * as W from '../src/world.js';
+import { Sim, MAX_MUT } from '../src/sim.js';
+import { qr } from '../src/qr.js';
+const log = [];
+let bad = 0;
+const check = (name, ok) => { log.push((ok ? 'jó    ' : 'HIBA  ') + name); if (!ok) bad++; };
+
+// Végigjárható-e minden pálya? Független, finomabb időlépésű keresés, mint a játékban lévő.
+function reachable(r) {
+  const g = 0.15, w = Math.ceil(r.w / g), h = Math.ceil(r.h / g), at = p => ((p[1] / g) | 0) * w + ((p[0] / g) | 0);
+  const free = (x, y, t) => W.sample(r.field, x, y) >= 0.31
+    && r.sleepers.every(s => Math.hypot(s.x - x, s.y - y) > 0.87)
+    && r.gates.every(k => k.real || Math.hypot(k.x - x, k.y - y) > 0.55)
+    && r.hazards.every(k => { const p = W.hazardAt(k, t); return Math.hypot(p[0] - x, p[1] - y) > k.r + 0.294; });
+  let cur = new Uint8Array(w * h);
+  cur[at(r.pos(r.start))] = 1;
+  for (let t = 0; t < 90; t += 0.08) {
+    const nx = new Uint8Array(w * h);
+    for (let j = 1; j < h - 1; j++) for (let i = 1; i < w - 1; i++) {
+      const k = j * w + i;
+      if ((cur[k] || cur[k - 1] || cur[k + 1] || cur[k - w] || cur[k + w]) && free((i + 0.5) * g, (j + 0.5) * g, t)) nx[k] = 1;
+    }
+    cur = nx;
+    if (cur[at(r.pos(r.goal))]) return true;
+  }
+  return false;
+}
+for (let d = 1; d <= 12; d++) {
+  if (W.kindOf(d) === 'res') continue;
+  let ok = 0;
+  for (let i = 0; i < 5; i++) ok += reachable(W.makeRoom(d, W.findSeed(d)));
+  check(`${d}. szoba végigjárható (${ok}/5)`, ok === 5);
+}
+
+const ev = [], s = new Sim(e => ev.push(e.e));
+s.load(1, W.findSeed(1)); s.freeze = 0; s.inv = 0;
+const before = s.body;
+s.hit();
+check('sebzéskor szerepcsere és torzulás', s.body === 1 - before && s.mut === 1);
+check('sebzés után sérthetetlen', !s.hit());
+s.mut = MAX_MUT - 1; s.inv = 0; s.hit();
+check('hetedik torzulásnál vége', s.done && ev.at(-1) === 'over');
+
+const q = new Sim(e => ev.push(e.e));
+q.load(3, 5); q.freeze = 0;
+q.fling(1, -1, 0);
+check('csak az dobhat, akinél a lény van', !q.fly);
+q.fling(0, 1, 0);
+for (let i = 0; i < 240 && q.fly; i++) q.step(1 / 120);
+check('átdobott lényt elkapja a másik szikla', q.side === 1 && q.catches === 1);
+for (let i = 0; i < 1500 && q.mut === 0; i++) q.step(1 / 120);
+check('késlekedésnél leomlik a szikla', q.mut === 1);
+
+check('QR-kód mérete', qr('https://blkvl01.github.io/fel-leny/#ABCDE').length === 29);
+document.getElementById('out').textContent = log.join('\n') + `\n\n${bad ? bad + ' hiba' : 'Minden rendben'}`;
+document.title = bad ? 'HIBA' : 'KESZ';
+</script></body></html>

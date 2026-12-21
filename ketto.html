@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fél lény, két kijelző egy gépen</title>
+<link rel="icon" href="data:,">
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { background: #040a0b; color: #ece3d0; font: 1rem/1.4 system-ui, sans-serif; height: 100dvh; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px; }
+  main { flex: 1; min-height: 0; display: flex; gap: 2px; justify-content: center; width: 100%; }
+  iframe { height: 100%; aspect-ratio: 9 / 18; min-width: 0; flex: 0 1 auto; border: 0; border-radius: 10px; background: #081214; }
+  p { color: #b9c4bd; text-align: center; }
+</style>
+</head>
+<body>
+<main id="pair"></main>
+<p>Mozgás: nyilak vagy WASD. Dobás: szóköz. A szikla húzása: fel és le nyíl.</p>
+<script>
+  const id = 'P' + Math.random().toString(36).slice(2, 8);
+  const extra = location.search.replace(/^\?/, '&');
+  for (const [q, title] of [['&host=1', 'Bal telefon'], ['', 'Jobb telefon']]) {
+    const f = document.createElement('iframe');
+    f.src = 'index.html?par=' + id + q + (extra.length > 1 ? extra : '');
+    f.title = title;
+    f.allow = 'microphone; accelerometer; gyroscope; autoplay; screen-wake-lock';
+    document.getElementById('pair').append(f);
+  }
+</script>
+</body>
+</html>
