@@ -20,9 +20,12 @@ export class Renderer {
     const gl = this.gl;
     if (this.par) while (!this.raw.every(([, p]) => gl.getProgramParameter(p, this.par.COMPLETION_STATUS_KHR))) await new Promise(r => setTimeout(r, 40));
     for (const [k, p] of this.raw) this.p[k] = this.reflect(p, k);
+    this.hash = this.texture(512, 512, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST, gl.REPEAT, S.hashTable());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);   // a lebegőpontos textúra csak így teljes minden telefonon
     this.floor = this.stone(0);
     this.wall = this.stone(1);
     this.top = this.stone(2);
+    gl.deleteTexture(this.hash);
     this.maze = gl.createTexture();
     this.mazeR = [0, 0, 1, 1];
     this.scale = 1;            // felbontásszorzó, a képkockaidőhöz igazodik
@@ -106,7 +109,7 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, ht.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-    this.draw(this.p.height, ht, { uRes: [n, n], uKind: kind });
+    this.draw(this.p.height, ht, { uRes: [n, n], uKind: kind, uHa: this.hash });
     const fb = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     const an = gl.getExtension('EXT_texture_filter_anisotropic');
@@ -119,7 +122,7 @@ export class Renderer {
     }
     gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
     gl.viewport(0, 0, n, n);
-    this.set(this.p.tex, { uRes: [n, n], uKind: kind, uHt: ht.tex });
+    this.set(this.p.tex, { uRes: [n, n], uKind: kind, uHt: ht.tex, uHa: this.hash });
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     this.drop(ht);
     gl.deleteFramebuffer(fb);
