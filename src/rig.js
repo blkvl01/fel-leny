@@ -11,19 +11,21 @@ export class Rig {
     this.reset(x, y);
   }
 
-  reset(x, y) {
-    this.h = Math.PI / 2;
+  reset(x, y, h = Math.PI / 2) {
+    this.h = h;
+    const c = Math.cos(h), s = Math.sin(h);
     this.t = this.t || 0;
-    this.seg = [[x, y], [x, y - 0.26], [x, y - 0.46], [x, y - 0.6]];
+    this.seg = [0, 0.27, 0.5, 0.74].map(k => [x - c * k, y - s * k]);
     this.feet = LEGS.map(() => ({ x, y, fx: x, fy: y, k: 1 }));
-    this.lure = [x, y + 0.4, 0.8];
+    this.lure = [x + c * 0.4, y + s * 0.4, 0.8];
     this.lv = [0, 0, 0];
     this.look = [0, 1];
     this.grow = this.grow || new Float32Array(8);
     this.turn = 0;
   }
 
-  update(dt, x, y, z, vx, vy, mut, aim) {
+  // aim: merre fordul; eye: merre néz, ha nem előre
+  update(dt, x, y, z, vx, vy, mut, aim, eye = aim) {
     this.t += dt;
     const T = this.t, sp = Math.hypot(vx, vy);
     const lookTo = sp > 0.25 ? Math.atan2(vy, vx) : aim ? Math.atan2(aim[1], aim[0]) : this.h;
@@ -34,7 +36,7 @@ export class Rig {
     const g = this.grow;
     const c = Math.cos(this.h), s = Math.sin(this.h);
     const S = this.seg;
-    if (Math.hypot(x - S[0][0], y - S[0][1]) > 1.6) { const h = this.h; this.reset(x, y); this.h = h; }
+    if (Math.hypot(x - S[0][0], y - S[0][1]) > 1.6) { this.reset(x, y, this.h); }
     S[0][0] = x; S[0][1] = y;
     const gap = [0, 0.27, 0.23, 0.24];
     for (let i = 1; i < 4; i++) {
@@ -108,12 +110,13 @@ export class Rig {
     }
 
     // Szemek; pislog, és a mozgás felé néz.
-    const blink = T % 4.3 < 0.13 ? 0.55 : 1;
-    this.look[0] = lerp(this.look[0], aim ? aim[0] : c, Math.min(1, dt * 6));
-    this.look[1] = lerp(this.look[1], aim ? aim[1] : s, Math.min(1, dt * 6));
-    E(at(0, 0.125, 0.115, 0.40 + bob), 0.078 * blink);
-    E(at(0, 0.125, -0.115, 0.40 + bob), 0.078 * blink);
-    if (g[0] > 0.02) E(at(0, 0.0, 0.03, 0.475 + bob), 0.062 * g[0] * (T % 3.1 < 0.12 ? 0.5 : 1));
+    const bt = T % 4.3;
+    this.blink = bt < 0.24 ? Math.sin(bt / 0.24 * Math.PI) : 0;
+    this.look[0] = lerp(this.look[0], eye ? eye[0] : c, Math.min(1, dt * 6));
+    this.look[1] = lerp(this.look[1], eye ? eye[1] : s, Math.min(1, dt * 6));
+    E(at(0, 0.125, 0.115, 0.385 + bob), 0.076);
+    E(at(0, 0.125, -0.115, 0.385 + bob), 0.076);
+    if (g[0] > 0.02) E(at(0, 0.0, 0.03, 0.475 + bob), 0.062 * g[0]);
     if (g[1] > 0.02) E(at(1, 0.03, 0.21, 0.435), 0.058 * g[1]);
     if (g[5] > 0.02) { E(at(0, 0.05, -0.27, 0.32), 0.055 * g[5]); E(at(0, -0.05, -0.25, 0.36), 0.04 * g[5]); }
     if (g[6] > 0.02) E(at(2, 0, 0.02, 0.33), 0.07 * g[6]);

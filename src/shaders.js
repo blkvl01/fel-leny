@@ -75,20 +75,20 @@ void main(){
  if(uKind==0){
   vec3 v=ht.yzw;
   float st=smoothstep(.0,.12,v.x);
-  vec3 a=mix(vec3(.070,.112,.118),vec3(.155,.185,.172),v.y);
+  vec3 a=mix(vec3(.066,.100,.112),vec3(.158,.178,.180),v.y);
   a=mix(a,vec3(.20,.165,.125),smoothstep(.72,1.,v.z)*.75);
   a*=.62+.8*fbm(u+v.yz,14);
   a+=.05*smoothstep(.62,.8,fbm(u+.6,40));
   float moss=smoothstep(.47,.64,fbm(u+.15,6)+.22*(1.-st));
   c=mix(vec3(.028,.036,.034),a,st);
-  c=mix(c,vec3(.055,.105,.050)*(.5+fbm(u,60)),moss*.75);
+  c=mix(c,vec3(.034,.058,.066)*(.5+fbm(u,60)),moss*.75);
   rough=mix(.62,.9,fbm(u,20))+moss*.1;
   float low=smoothstep(.50,.36,fbm(u+.77,3)+.30*(h-.5));
   wet=low;c*=1.-.45*wet;rough=mix(rough,.15,wet);n*=1.-.86*wet;
  }else{
   float l=ht.y;
   c=mix(vec3(.30,.265,.215),vec3(.56,.51,.43),smoothstep(.2,.75,l));
-  c=mix(c,vec3(.17,.255,.225),smoothstep(.5,.68,fbm(u+.35,5))*.7);
+  c=mix(c,vec3(.17,.225,.235),smoothstep(.5,.68,fbm(u+.35,5))*.7);
   c*=.45+1.0*fbm(u+.9,16);
   c*=1.-.6*ht.z;
   c*=.6+.6*smoothstep(.1,.6,h);
@@ -159,9 +159,9 @@ export const FS_MAIN = HEAD + FIELD_FN + `
 uniform vec2 uRes;uniform vec3 uCam;uniform vec3 uCamT;uniform vec2 uHalf;uniform float uTime;uniform float uDist;
 uniform sampler2D uV,uFa,uFn,uWa,uWn,uTa,uTn;
 uniform vec4 uLP[3];uniform vec3 uLC[3];
-uniform float uVoid,uBlind,uH,uSeed,uAmb;
+uniform float uVoid,uBlind,uDark,uSight,uFog,uH,uAmb;uniform vec2 uHd;
 uniform vec4 uB[8];uniform int uNB;uniform vec4 uLa[22];uniform vec4 uLb[22];uniform int uNL;uniform vec4 uE[8];uniform int uNE;
-uniform vec4 uBound;uniform vec4 uLure;uniform vec3 uLook;uniform float uPulse,uHurt;
+uniform vec4 uBound;uniform vec4 uLure;uniform vec3 uLook;uniform float uPulse,uHurt,uBlink;
 uniform vec4 uG[3];uniform int uNG;uniform vec4 uSl[2];uniform vec4 uSw[2];uniform int uNS;
 uniform vec4 uHz[8];uniform int uNH;uniform vec4 uWarm;
 out vec4 o;
@@ -257,8 +257,15 @@ void main(){
  if(mat==0.){
   if(uVoid>.5){ // mélység: távoli, lassan forgó köd
    lit=false;
-   vec3 g=textureLod(uFa,p.xy*.085+.13,2.2).rgb;vec2 q=p.xy*.42;float m=mist(q+vec2(uTime*.03,mist(q*1.3-uTime*.02)*1.6));
-   col=g*g*vec3(.055,.15,.15)+vec3(.001,.005,.006)+vec3(.007,.036,.038)*smoothstep(.25,.9,m);
+   // három sziklaréteg egyre mélyebben, köztük szálló pára; lentről derengés
+   vec2 dq=(ro+rd*((-9.-ro.z)/rd.z)).xy;
+   col=vec3(.010,.050,.058)*(.35+1.5*pow(mist(dq*.22+vec2(uTime*.02,-uTime*.012)),2.));
+   for(int i=2;i>=0;i--){float fi=float(i);vec2 q=(ro+rd*((-3.2-1.9*fi-ro.z)/rd.z)).xy;
+    vec2 a=q*.62+fi*17.3;float s=nz(a)*.68+nz(a*2.7)*.22+nz(a*7.)*.10,s2=nz(a+vec2(-.05,.07))*.68+nz((a+vec2(-.05,.07))*2.7)*.22+nz(a*7.)*.10;
+    float k=smoothstep(.585,.625+.02*fi,s),e=smoothstep(.70,.60,s)*k,far=exp(-fi*.85);
+    vec3 g=textureLod(uFa,q*.21+fi*.31,1.5+fi).rgb;vec3 rock=g*g*vec3(.30,.44,.47)*(.30+5.*max(s-s2,0.))+vec3(.006,.022,.025)*e;
+    col=mix(col,mix(vec3(.007,.032,.037),rock,far),k*.96);
+    col=mix(col,vec3(.013,.060,.068),smoothstep(.42,.95,mist(q*.42+vec2(uTime*.035,fi*5.+uTime*.012)))*.55);}
   }else{
    vec4 a=texture(uFa,p.xy*.17),n4=texture(uFn,p.xy*.17);
    n=normalize(vec3((n4.xy*2.-1.)*1.5*1.1,1.));float wet=n4.w;
@@ -296,7 +303,7 @@ void main(){
   if(uVoid>.5&&p.z<-.02){float k=exp(p.z*.62)*smoothstep(-5.,-3.2,p.z);mu=vec3(k);add=vec3(.007,.030,.031)*(1.-k);}
   // a perem világosabb: így egy pillantásból olvasható a fal
   if(uVoid<.5){
-   mu=vec3(mix(.16,.62,smoothstep(-.8,-.02,f.r)*smoothstep(1.2,.2,ng.z))+.38*smoothstep(.9,.3,ng.z));
+   mu=vec3(mix(.16,.62,smoothstep(-.8,-.02,f.r)*smoothstep(1.2,.2,ng.z))+.38*smoothstep(.9,.3,ng.z))*mix(.22,1.,smoothstep(-1.0,-.06,f.r));
    add=mu*alb*vec3(.10,.17,.17)*uAmb*smoothstep(.75,.35,abs(ng.z-.6))*.55;
    if(uBlind<.5)add+=alb*vec3(1.6,.09,.06)*exp(-max(f.g,0.)*3.6)*(1.-ng.z*.6);
   }
@@ -326,28 +333,40 @@ void main(){
   add=mix(add,vec3(1.,.13,.05)*(.25+w*1.1+aw*2.6)*(1.-.85*pup),eye);mu=vec3(1.-eye);
  }else if(mat==4.){ // bőr: áttetsző, belülről melegen dereng
   vec3 ng=vec3(0);for(int i=0;i<4;i++){vec3 e=.5773*(2.*vec3((((i+3)>>1)&1),((i>>1)&1),(i&1))-1.);ng+=e*body(p+e*.007);}ng=normalize(ng);
-  vec3 lp=p-uB[0].xyz;
-  vec4 tx=textureLod(uTa,lp.xy*.55+lp.z*.35,1.),t2=textureLod(uTn,lp.xy*.9+lp.z*.4,1.);
-  n=normalize(ng+vec3((t2.xy*2.-1.),0.)*.22);
+  // a minta a testtel együtt fordul; a repedezett lapok a bőr páncélja
+  vec2 sd=vec2(-uHd.y,uHd.x);vec3 lp=p-uB[0].xyz;lp.xy=vec2(dot(lp.xy,uHd),dot(lp.xy,sd));
+  vec3 nl=vec3(dot(ng.xy,uHd),dot(ng.xy,sd),ng.z),w3=nl*nl;w3/=w3.x+w3.y+w3.z;
+  float Lo=max(0.,log2(uHalf.x/uRes.x*3400.));
+  vec2 ua=lp.xy*1.7+.17,ub=lp.xz*1.7+.41,uc=lp.yz*1.7+.73;
+  vec4 pl=textureLod(uFa,ua,Lo)*w3.z+textureLod(uFa,ub,Lo)*w3.y+textureLod(uFa,uc,Lo)*w3.x;
+  vec2 na1=textureLod(uFn,ua,Lo).xy*2.-1.,nb1=textureLod(uFn,ub,Lo).xy*2.-1.,nc1=textureLod(uFn,uc,Lo).xy*2.-1.;
+  vec3 bm=vec3(na1,0.)*w3.z+vec3(nb1.x,0.,nb1.y)*w3.y+vec3(0.,nc1)*w3.x;
+  vec4 tx=textureLod(uTa,ua*.6+lp.z*.35,Lo*.7);
+  float groove=smoothstep(.46,.20,pl.a);
+  n=normalize(ng+(vec3(uHd,0.)*bm.x+vec3(sd,0.)*bm.y+vec3(0,0,1)*bm.z)*.85);
   float bellyDark=smoothstep(-.1,.45,p.z);
-  alb=mix(vec3(.018,.040,.050),vec3(.060,.095,.100),smoothstep(.3,.75,tx.a))*mix(.6,1.,bellyDark);
-  float back=smoothstep(.30,.50,p.z+.10*(tx.a-.5));alb=mix(alb,vec3(.42,.35,.25),back*smoothstep(.46,.60,tx.a));
-  float spot=smoothstep(.55,.72,textureLod(uTa,lp.xy*.8+.2,2.).a);alb=mix(alb,vec3(.010,.018,.024),spot*.6);
-  rough=.30;vv=vec4(.36,vis.y,vis.z,max(vis.a,.5));wrap=.22;na=ng;am=1.3;
+  alb=mix(vec3(.018,.040,.050),vec3(.075,.112,.122),smoothstep(.3,.75,tx.a))*mix(.6,1.,bellyDark)*(1.-.75*groove);
+  float back=smoothstep(.30,.50,p.z+.10*(tx.a-.5));alb=mix(alb,vec3(.40,.34,.26)*(.55+.7*pl.a),back*smoothstep(.40,.60,tx.a)*(1.-groove));
+  rough=mix(.24,.5,groove);vv=vec4(.36,vis.y,vis.z,max(vis.a,.5));wrap=.22;na=ng;am=1.3;
   float th=0.;for(int i=0;i<min(uNB,4);i++)th+=exp(-pow(length(p-uB[i].xyz)/uB[i].w,2.)*1.9);
   float rim=pow(1.-max(dot(ng,v),0.),2.6);
-  add=vec3(1.,.36,.12)*th*(.05+.34*uPulse)*(.2+.8*tx.a)*(1.-.6*spot);
+  add=vec3(1.,.36,.12)*th*(.03+.10*uPulse+groove*(.30+1.9*uPulse));     // a hasadékokban átsüt a szívverés
   // a lámpás átsüt a vékony részeken
   vec3 L=uLure.xyz-p;float ld=length(L);add+=vec3(1.,.42,.16)*pow(max(dot(-ng,L/ld),0.),1.5)*.35/(.3+ld*ld)*uLC[0].r*.12;
   add+=vec3(.34,.62,.60)*rim*.30*(uAmb+.35);
   mu=mix(vec3(1.),vec3(1.6,.5,.45),uHurt*.6);add=add*mu+vec3(.12,0.,0.)*uHurt*.6;
  }else if(mat==5.){ // szem
   n=normalize(p-uE[si].xyz);vec3 lk=normalize(uLook+vec3(0,0,.55));
-  float k=dot(n,lk);float iris=smoothstep(.70,.76,k),pu=smoothstep(.885,.91,k);
-  float an=atan(dot(n,cross(lk,vec3(0,0,1))),n.z);
-  alb=mix(vec3(.30,.27,.21),mix(vec3(.55,.20,.03),vec3(.95,.60,.14),.5+.5*sin(an*26.)),iris);alb=mix(alb,vec3(.004),pu);
-  rough=.08;vv=vec4(1.,vis.y,vis.z,1.);wrap=.3;na=n;am=1.5;add=alb*iris*.35;
-  vec3 h=normalize(vec3(-.35,.5,1.));add+=vec3(1.)*smoothstep(.972,.985,dot(n,normalize(h+v)))*.9;
+  vec3 ex=normalize(cross(vec3(0,0,1),lk)),ey=cross(lk,ex);vec2 e=vec2(dot(n,ex),dot(n,ey));
+  float r=dot(n,lk)>0.?length(e):1.5,an=atan(e.y,e.x),iris=smoothstep(.80,.74,r);
+  float fib=.5+.5*sin(an*31.+3.*nz(vec2(an*5.,r*7.)));fib=mix(fib,nz(vec2(an*14.,r*9.)),.5);
+  float slit=length(e*vec2(2.7-1.3*uDark,1.)),pu=smoothstep(.50,.44,slit);
+  vec3 ic=mix(vec3(.92,.58,.13),vec3(.46,.12,.02),smoothstep(.25,.74,r))*(.45+.9*fib)*smoothstep(.82,.62,r);
+  // súlyos, páncélos szemhéj: felülről ferdén vágja el az íriszt, pislogáskor lecsukódik
+  float ln=.30-e.x*e.x*.55-uBlink*1.3,lid=max(smoothstep(ln-.03,ln+.03,e.y),smoothstep(-.62,-.70,e.y+e.x*e.x*.3));
+  iris*=1.-lid;alb=mix(vec3(.085,.105,.105)*(.45+.9*nz(p.xy*70.))*(.35+.65*smoothstep(.0,.16,abs(e.y-ln))),ic,iris);alb=mix(alb,vec3(.001),pu*(1.-lid));iris*=1.-pu;
+  rough=mix(.42,.07,iris);vv=vec4(.5,vis.y,vis.z,1.);wrap=.3;na=n;am=1.5;add=alb*iris*(.30+.35*uPulse);
+  vec3 h=normalize(vec3(-.35,.5,1.));add+=vec3(1.)*smoothstep(.980,.990,dot(n,normalize(h+v)))*.9*(1.-lid);
  }else if(mat==6.){ // a lámpás szerve
   lit=false;float k=max(dot(normalize(p-uLure.xyz),v),0.);
   col=mix(vec3(1.,.42,.10),vec3(1.,.86,.55),k*k)*(1.4+1.6*k)*(.75+.25*uPulse)*mix(1.,.55,uBlind);
@@ -356,24 +375,24 @@ void main(){
 
  // por és pára a fényben
  vec3 fog=vec3(0);
- float zt=uVoid>.5?1.2:1.5;float t0=(zt-ro.z)/rd.z,t1=min(t,tf);
+ float zt=uVoid>.5?1.2:1.5;float t0=(zt-ro.z)/rd.z,t1=min(t,uVoid>.5?(-.7-ro.z)/rd.z:tf);
  if(t1>t0){float dt=(t1-t0)/7.;
   for(int i=0;i<7;i++){vec3 q=ro+rd*(t0+(float(i)+dith)*dt);vec4 vq=V(q.xy);
    float dn=.55+.9*textureLod(uFa,q.xy*.07+vec2(uTime*.006,q.z*.05),3.).a;
-   for(int j=0;j<3;j++)if(uLP[j].w>0.)fog+=uLC[j]*att(length(uLP[j].xyz-q)+.25,uLP[j].w)*mix(vq[j],1.,.12)*dn*dt*.013;
+   for(int j=0;j<3;j++)if(uLP[j].w>0.)fog+=uLC[j]*att(length(uLP[j].xyz-q)+.25,uLP[j].w)*mix(vq[j],1.,uVoid>.5?.7:.12)*dn*dt*.013;
    if(uBlind<.5)for(int j=0;j<uNG;j++){vec2 g=q.xy-uG[j].xy;fog+=vec3(.12,1.,.52)*exp(-dot(g,g)*7.)*max(1.-q.z*.62,0.)*uG[j].z*dt*.20;}
   }}
 
- col+=fog;
+ col+=fog*uFog;
 
  // lidércfények (lámpások)
  if(uBlind<.5&&uVoid<.5&&uLP[2].w>0.){vec3 c=uLP[2].xyz-ro;float s=dot(c,rd);float d=length(c-rd*s);col+=uLC[2]*(.010/(d*d+.003))*step(s,t+.35)*.045;}
 
- if(uBlind>.5){ // a Test nem lát: csak saját fényének szűk körét
-  float r=length(p.xy-uBound.xy);float k=mat>=4.?1.:exp(-pow(r/.78,2.2))*.85;
-  col*=k;
+ if(uDark>.001||uBlind>.5){ // a Test nem lát: csak saját fényének szűk körét
+  float r=length(p.xy-uBound.xy);float k=mat>=4.?1.:exp(-pow(r/uSight,2.2))*.85;
+  col*=mix(1.,k,uDark);
   if(uWarm.w>0.&&mat<4.){vec2 pf=(ro+rd*tf).xy;vec2 d=normalize(pf-uBound.xy);float a=max(dot(d,uWarm.xy),0.);r=length(pf-uBound.xy);
-   float sm=pow(mist(pf*1.1-uWarm.xy*uTime*.35),2.)*2.2;
+   vec2 wq=pf*.8-uWarm.xy*uTime*.22;wq+=1.3*vec2(mist(wq+vec2(uTime*.07,3.)),mist(wq*1.2+vec2(9.,-uTime*.06)))-.65;float sm=pow(mist(wq),2.4)*2.6;
    col+=vec3(.016,.16,.084)*pow(a,9.)*smoothstep(.5,1.9,r)*(.12+.95*sm)*uWarm.w*(.75+.25*uPulse);}
  }
  o=vec4(max(col,0.),1.);
@@ -390,12 +409,33 @@ void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 c=texture(uT,u).rgb;vec3 b=vec3(0);
  b+=texture(uS,u+uPx).rgb+texture(uS,u-uPx).rgb+texture(uS,u+uPx*vec2(1,-1)).rgb+texture(uS,u+uPx*vec2(-1,1)).rgb;
  o=vec4(c+b/16.*.85,1.);}`;
 
-// Kompozíció: fényudvar, tónusgörbe, sötétedő szél, szemcse.
-export const FS_OUT = HEAD + `uniform sampler2D uS,uBl;uniform vec2 uRes;uniform float uTime,uFade,uGrain;out vec4 o;
+// Porszemek és szikrák: pontok, a képpel azonos vetítéssel.
+export const VS_DOT = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aP;layout(location=1) in vec4 aC;
+uniform vec3 uCam,uCamT;uniform vec2 uHalf,uRes;uniform float uDist;out vec4 c;
+void main(){vec3 fw=normalize(uCamT-uCam),rt=vec3(1,0,0),up=cross(rt,fw),d=aP.xyz-uCam;float z=max(dot(d,fw),.05);
+ gl_Position=vec4(d.x/z*uDist/uHalf.x,dot(d,up)/z*uDist/uHalf.y,0.,1.);
+ float s=aP.w*uDist/z*uRes.x/uHalf.x;gl_PointSize=clamp(s,1.5,64.);c=vec4(aC.rgb,aC.a*min(1.,s/1.5));}`;
+export const FS_DOT = HEAD + `in vec4 c;out vec4 o;
+void main(){vec2 q=gl_PointCoord*2.-1.;float a=max(1.-dot(q,q),0.);o=vec4(c.rgb*c.a*a*a,0.);}`;
+
+// Kompozíció: fényudvar, tónusgörbe, veszély a kép szélén, és a szemhéj, amely minden vágást takar.
+export const FS_OUT = HEAD + `uniform sampler2D uS,uBl;uniform vec2 uRes,uPx;uniform float uTime,uFade,uGrain,uLid,uHurt,uNear;out vec4 o;
 float hash(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
 vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
-void main(){vec2 u=gl_FragCoord.xy/uRes;vec3 c=texture(uS,u).rgb+texture(uBl,u).rgb*.17;
- vec2 q=u-.5;c*=1.-dot(q,q)*1.05;c*=uFade;
- c=aces(c*1.55);c=pow(c,vec3(1./2.2));
- c+=(hash(gl_FragCoord.xy+uGrain*uTime*37.)-.5)*.022;
+void main(){vec2 u=gl_FragCoord.xy/uRes,q=u*2.-1.;float r2=dot(q,q);
+ vec2 ca=q*r2*(.0007+.010*uHurt);
+ vec3 c=vec3(texture(uS,u+ca).r,texture(uS,u).g,texture(uS,u-ca).b);
+ vec3 bl=texture(uS,u+vec2(uPx.x,0)).rgb+texture(uS,u-vec2(uPx.x,0)).rgb+texture(uS,u+vec2(0,uPx.y)).rgb+texture(uS,u-vec2(0,uPx.y)).rgb;
+ c=max(c+clamp((c-bl*.25)*.45,-.12,.12),0.);
+ c+=texture(uBl,u).rgb*.23;
+ c*=1.-r2*.26;
+ c=aces(c*1.6);
+ float l=dot(c,vec3(.3,.6,.1));c=mix(c*vec3(.90,1.02,1.08),c*vec3(1.05,1.,.93),smoothstep(.05,.55,l));   // hideg árnyék, meleg fény
+ c=pow(c,vec3(1./2.2));
+ c+=vec3(.62,.03,.02)*smoothstep(.55,1.75,r2)*max(uNear,uHurt);
+ float k=clamp(uFade,0.,1.),e=2.2*k*(1.-.5*q.x*q.x);
+ c*=uLid>.5?smoothstep(e,e-.10-.25*(1.-k),abs(q.y+.12*(1.-k)))*smoothstep(0.,.2,k):k;
+ c+=(hash(gl_FragCoord.xy+uGrain*uTime*37.)-.5)*.02;
  o=vec4(c,1.);}`;

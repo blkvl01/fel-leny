@@ -1,5 +1,6 @@
 import { Renderer } from './render.js';
 import { Rig } from './rig.js';
+import { Dust } from './dust.js';
 import { Sim, MAX_MUT } from './sim.js';
 import { makeRoom, cycleOf, findSeed } from './world.js';
 import { Link, newCode, cleanCode } from './net.js';
@@ -16,15 +17,16 @@ let R, loaded;
 const noGfx = e => { console.error(e); R = null; G.phase = 'fail'; show('fail'); };
 try { R = new Renderer($('scene')); } catch (e) { console.error(e); }
 
-const rig = new Rig();
-const den = makeRoom(1, 7);                          // a kezdőképernyő barlangja
-// Olyan cella, amely alatt nincs fal: ott a lény szabadon látszik.
-const denCell = [...Array(den.cols * den.rows).keys()].find(i => i >= den.cols && den.links(i).includes(i - den.cols) && !den.links(i).includes(i + den.cols));
-const denPos = () => { const p = den.pos(denCell ?? den.start); return [p[0], p[1] - 0.45]; };
+const rig = new Rig(), dust = new Dust();
+const AMBER = [2.4, 1.15, 0.4], RED = [2.6, 0.16, 0.1], GREEN = [0.3, 2.2, 1.1], STONE = [0.5, 0.5, 0.46];
+const DOWN = -Math.PI / 2;                           // szemben a játékossal
+const den = makeRoom(1, 7);                          // a kezdőképernyő: csupasz kőpadló a sötétben
+den.field.data.fill(3); den.hazards = []; den.gates = []; den.lamps = [];
+const denPos = () => [3.1, 3.4];
 const G = {
   phase: 'home', me: 0, link: null, sim: null, room: null, d: 0, seed: 0,
   view: null, t: 0, x: 0, y: 0, z: 0, ready: [false, false], peerHidden: false,
-  fade: 0, fadeTo: 1, hurt: 0, heart: 0, shake: 0, hy: [4.5, 4.5], ang: [], flash: [], drag: 0,
+  fade: 0, fadeTo: 1, hurt: 0, heart: 0, shake: 0, hy: [4.5, 4.5], ang: [], drag: 0, zoom: 0, zoomTo: 0,
 };
 
 // ---------- képernyők ----------
@@ -33,6 +35,7 @@ function show(name) {
   for (const s of screens) $(s).hidden = s !== name;
   $('hud').hidden = !(G.phase === 'play' || G.phase === 'clear');
   $('mute').hidden = name === 'fail';
+  $('back').hidden = name !== 'lobby' && name !== 'over';
 }
 
 let noteTimer;
@@ -57,7 +60,7 @@ function goHome() {
   history.replaceState(null, '', location.pathname + location.search);
   $('homeError').textContent = '';
   setBusy(false);
-  setRoom(den); [G.x, G.y] = denPos(); rig.reset(G.x, G.y);
+  setRoom(den); [G.x, G.y] = denPos(); rig.reset(G.x, G.y, DOWN);
   unnote(); show('home');
 }
 
@@ -70,20 +73,24 @@ function handlers() {
     open() {
       unnote();
       G.link.send({ t: 'hy', v: viewHy() });
-      if (G.me === 0) { if (G.sim && G.phase !== 'over') brief(G.d, G.seed); else newRun(); }
+      clearTimeout(G.linkT);
+      if (G.sim && G.phase !== 'over') { brief(G.d, G.seed); return; }
+      if (G.phase === 'home' || G.phase === 'lobby') { G.phase = 'link'; show(null); audio.sfx.link(); buzz(30); }
+      // Egymás mellé tett telefonokon egy pillanatra egész a lény.
+      if (G.me === 0) G.linkT = setTimeout(() => G.link?.up && newRun(), 2200);
     },
     msg: onMsg,
     lost() {
       if (G.phase === 'over') return;
       G.lost = true;
-      note('Megszakadt a kapcsolat', G.me === 0 ? `A társad a ${G.code} kóddal vissza tud jönni.` : 'Újra próbálom.');
+      note('Megszakadt a kapcsolat', G.me === 0 ? `Kód: ${G.code}` : 'Újra próbálom');
     },
     error(kind) {
       if (kind === 'taken') { G.link.close(); openRoom(); return; }
       const text = {
-        noroom: 'Nincs ilyen szoba. Nézd meg a kódot a társad kijelzőjén.',
-        broker: 'Nem érem el a közvetítőt. Nézd meg, van-e internet.',
-        blocked: 'A két telefon nem látja egymást. Lépjetek ugyanarra a Wi-Fire, vagy egyikőtök osszon meg netet a másiknak.',
+        noroom: 'Nincs ilyen szoba.',
+        broker: 'Nincs internet.',
+        blocked: 'Nem látjátok egymást. Lépjetek ugyanarra a Wi-Fire, vagy egyikőtök osszon meg netet.',
       }[kind];
       if (G.me === 0) { $('lobbyState').textContent = text; return; }
       if (G.sim || G.phase !== 'home') return;
@@ -101,7 +108,8 @@ function openRoom() {
   G.phase = 'lobby';
   const url = `${location.origin}${location.pathname}#${G.code}`;
   $('code').textContent = G.code;
-  $('lobbyState').textContent = 'Várok a társadra';
+  $('lobbyState').textContent = '';
+  G.url = url;
   drawQr(url);
   show('lobby');
 }
@@ -114,15 +122,15 @@ function joinRoom(code) {
 }
 
 function setBusy(b) {
-  $('join').disabled = $('open').disabled = b;
-  $('join').textContent = b ? 'Belépek' : 'Belépés';
+  $('open').disabled = $('codeIn').readOnly = b;
+  $('joinForm').classList.toggle('busy', b);
 }
 
 function drawQr(url) {
   const m = qr(url), n = m.length;
   let d = '';
   m.forEach((row, y) => row.forEach((v, x) => { if (v) d += `M${x} ${y}h1v1h-1z`; }));
-  $('qr').innerHTML = `<svg viewBox="-3 -3 ${n + 6} ${n + 6}" width="200" height="200" shape-rendering="crispEdges" role="img" aria-label="QR-kód a belépéshez"><path fill="#0c1a1c" d="${d}"/></svg>`;
+  $('qr').innerHTML = `<svg viewBox="-3 -3 ${n + 6} ${n + 6}" shape-rendering="crispEdges" role="img" aria-label="QR-kód a belépéshez"><path fill="#060d0f" d="${d}"/></svg>`;
 }
 
 const viewHy = () => 2.5 * (innerHeight / innerWidth);
@@ -148,10 +156,11 @@ function onMsg(m) {
     case 'hy': G.hy[1 - G.me] = m.v; break;
     case 'hide':
       G.peerHidden = m.v;
-      if (m.v) note('Szünet', 'A társad kilépett a játékból. Megvárjuk.'); else if (!G.lost) unnote();
+      if (m.v) note('Szünet'); else if (!G.lost) unnote();
       break;
     case 'brief': cut(() => enterBrief(m)); G.lost = false; break;
-    case 'ready': G.ready[1] = true; G.hy[1] = m.hy; G.sim.input[1].mic = m.mic; tryGo(); break;
+    case 'lit': litPeer(true); break;
+    case 'ready': litPeer(true); G.ready[1] = true; G.hy[1] = m.hy; G.sim.input[1].mic = m.mic; tryGo(); break;
     case 'go': enterPlay(m); break;
     case 'i': if (G.sim) { const i = G.sim.input[1]; i.x = m.x; i.y = m.y; i.noise = m.n; if (m.g !== undefined) i.drag = m.g; } break;
     case 'fling': G.sim?.fling(1, m.x, m.y); break;
@@ -161,63 +170,55 @@ function onMsg(m) {
   }
 }
 
-const COPY = {
-  jarat: {
-    see: (c, first) => ['Te látsz', [
-      'Mondd a társadnak, merre menjen. A zöld kapuhoz kell eljutnotok.',
-      c ? 'Több zöld kapu van, de csak egy igazi. A társad érzi, merre.' : 'A vörös tüske sebez. Ha hozzáértek, szerepet cseréltek.',
-    ]],
-    move: c => ['Te mozogsz', [
-      'Döntsd a telefont, vagy húzd az ujjad. A társad mondja, merre.',
-      c ? 'A zöld derengés az igazi kapu felé húz. Mondd el a társadnak.' : 'A zöld derengés mutatja, merre van a kapu. A falakat csak ő látja.',
-    ]],
-  },
-  alvo: {
-    see: () => ['Te látsz', ['Valami alszik az úton. Vezesd el mellette a társad.', 'Suttogjatok. Ha hangosak vagytok, felébred, és üldözni kezd.']],
-    move: () => ['Te mozogsz', ['Döntsd a telefont, vagy húzd az ujjad. A társad súgja, merre.', 'Suttogjatok. Ha hangosak vagytok, valami felébred.']],
-  },
-  res: {
-    left: () => ['Tegyétek egymás mellé', ['Ez a bal oldali telefon. A lény nálad kezd: pöccintsd át a társadhoz.', 'Amikor ő dob, húzd a sziklád a lény alá.']],
-    right: () => ['Tegyétek egymás mellé', ['Ez a jobb oldali telefon. A társad átdobja a lényt: húzd alá a sziklád.', 'Amikor nálad van, pöccintsd vissza, mielőtt leomlik alatta a kő.']],
-  },
-};
+// Eligazítás: két szó. Egy mondat csak ott jár mellé, ahol a kép nem mondja el a szabályt.
+function copy(kind, moving, c, d) {
+  if (kind === 'res') return ['Egymás mellé', ''];
+  const line = kind === 'alvo' ? 'Suttogjatok. Hall titeket.'
+    : d === 1 ? (moving ? 'Döntsd a telefont, vagy húzd az ujjad.' : 'Mondd, merre. A kijelződet ne mutasd.')
+      : c === 1 ? (moving ? 'Te érzed, melyik kapu igazi.' : 'Csak egy kapu igazi.') : '';
+  return [moving ? 'Te mozogsz' : 'Te látsz', line];
+}
 
 function enterBrief(m) {
   G.phase = 'brief';
   G.d = m.d; G.seed = m.seed; G.mut = m.m; G.bodyP = m.b;
   setRoom(makeRoom(m.d, m.seed));
-  G.view = null; G.snapT = 0; G.t = 0; G.near = 9; G.drag = 0; G.hurt = 0;
+  G.view = null; G.zoom = G.zoomTo = 0; G.snapT = 0; G.t = 0; G.near = 9; G.drag = 0; G.hurt = 0;
   const res = G.room.kind === 'res';
   const [x, y] = res ? [-2.5, 0] : G.room.pos(G.room.start);
   G.x = x; G.y = y; G.z = 0;
-  rig.reset(x, y);
-  const c = cycleOf(m.d);
-  const key = res ? (G.me ? 'right' : 'left') : (G.bodyP === G.me ? 'move' : 'see');
-  const [title, lines] = COPY[G.room.kind][key](c);
-  $('briefRoom').textContent = `${m.d}. szoba`;
+  rig.reset(x, y, DOWN);
+  const [title, line] = copy(G.room.kind, G.bodyP === G.me, cycleOf(m.d), m.d);
   $('briefTitle').textContent = title;
-  $('briefText').replaceChildren(...lines.map(l => Object.assign(document.createElement('p'), { textContent: l })));
-  $('briefTip').textContent = m.d === 1 ? 'Üljetek úgy, hogy ne lássátok egymás kijelzőjét.' : '';
-  $('briefTip').hidden = m.d !== 1;
+  $('briefText').textContent = line;
   $('pairArt').hidden = !res;
   $('pairArt').dataset.side = G.me ? 'right' : 'left';
   $('ready').disabled = false;
-  $('ready').textContent = G.room.kind === 'alvo' && !inp.mic.asked ? 'Mikrofon be, kész vagyok' : 'Kész vagyok';
+  $('ready').classList.remove('lit-on');
+  litPeer(false);
+  $('pips').replaceChildren(...Array.from({ length: res ? G.room.need : 0 }, () => document.createElement('i')));
   unnote();
   show('brief');
   if (params.has('auto')) setTimeout(() => $('ready').click(), 300);
 }
 
+function litPeer(on) {
+  $('peer').classList.toggle('lit-on', on);
+  $('peer').ariaLabel = on ? 'A társad kész' : 'A társad még nincs kész';
+}
+
 async function onReady() {
   audio.start(); audio.sfx.tap();
   $('ready').disabled = true;
-  $('ready').textContent = 'Várok a társadra';
+  $('ready').classList.add('lit-on');
+  buzz(15);
   wake();
   const t = inp.askTilt();
+  fullscreen();
   if (G.room.kind === 'alvo' && !params.has('auto')) await inp.askMic();
   await t;
   await loaded;
-  if (G.me === 0) { G.ready[0] = true; G.hy[0] = viewHy(); G.sim.input[0].mic = inp.mic.on; tryGo(); }
+  if (G.me === 0) { G.ready[0] = true; G.hy[0] = viewHy(); G.sim.input[0].mic = inp.mic.on; G.link.send({ t: 'lit' }); tryGo(); }
   else G.link.send({ t: 'ready', hy: viewHy(), mic: inp.mic.on });
 }
 
@@ -231,7 +232,8 @@ function tryGo() {
 
 function enterPlay(m) {
   G.bodyP = m.b;
-  cut(() => { G.phase = 'play'; show(null); hud(); });
+  // Nincs vágás: a kamera a lénytől emelkedik fel a pálya fölé.
+  G.phase = 'play'; G.zoomTo = 1; show(null); hud();
   inp.calibrate();
 }
 
@@ -241,29 +243,38 @@ function onSimEvent(ev) {
   onMsg(m);
 }
 
-function buzz(p) { try { navigator.vibrate?.(p); } catch { /* nem támogatott */ } }
+function buzz(p) { try { if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(p); } catch { /* nem támogatott */ } }
 
 function onEvent(m) {
   const moving = G.bodyP === G.me;
   switch (m.e) {
-    case 'bump': audio.sfx.bump(m.v); G.squash = m.v; if (moving) buzz(18); break;
-    case 'throw': audio.sfx.throw(); break;
-    case 'catch': audio.sfx.catch(m.n); buzz(15); G.shake = 0.25; break;
+    case 'bump': {
+      audio.sfx.bump(m.v); if (moving) buzz(18);
+      const a = Math.atan2(G.view?.vy || 0, G.view?.vx || 0);
+      dust.burst(G.x + Math.cos(a) * 0.3, G.y + Math.sin(a) * 0.3, 0.3, STONE, 10, 0.9 * m.v + 0.4, 0.7);
+      break;
+    }
+    case 'throw': audio.sfx.throw(); dust.burst(G.x, G.y, 0.1, STONE, 14, 1.6, 0.6); break;
+    case 'catch': audio.sfx.catch(m.n); buzz(15); G.shake = 0.25; dust.burst(G.x, G.y, 0.15, AMBER, 22, 2.2, 0.8); break;
     case 'wake': audio.sfx.wake(); buzz([40, 60, 120]); G.shake = 0.5; break;
     case 'hit': {
       audio.sfx.hit(); buzz([90, 40, 160]);
       G.hurt = 1; G.shake = 1; G.mut = m.m;
-      if (G.room.kind === 'res') { note('Torzult egyet', `${MAX_MUT - m.m} maradt`, 1300); break; }
+      dust.burst(m.x, m.y, 0.4, RED, 40, 3.2, 1);
+      if (G.room.kind === 'res') break;
       G.fadeTo = 0;
       setTimeout(() => {
         G.bodyP = m.b; G.fadeTo = 1; hud(); inp.calibrate(); audio.sfx.swap();
-        note(G.bodyP === G.me ? 'Most te mozogsz' : 'Most te látsz', m.decoy ? 'Ez nem az igazi kapu volt' : 'Szerepet cseréltetek', 1700);
+        note(G.bodyP === G.me ? 'Most te mozogsz' : 'Most te látsz', m.decoy ? 'Álkapu volt.' : '', 1700);
       }, 650);
       break;
     }
     case 'clear':
       audio.sfx.clear(); G.phase = 'clear'; G.clearT = 0;
-      note(`${G.d}. szoba megvan`, G.room.kind === 'res' && G.mut > 0 ? 'Egy torzulás begyógyult' : '', 1900);
+      // A vak is meglátja a pályát, a kamera pedig visszaereszkedik a lényhez.
+      G.zoomTo = 0.25; buzz([30, 60, 30]);
+      dust.burst(G.x, G.y, 0.3, G.room.kind === 'res' ? AMBER : GREEN, 60, 2.6, 1.6);
+      if (G.room.kind === 'res') G.mut = Math.max(0, G.mut - 1);
       if (G.me === 0) {
         if (G.room.kind === 'res') G.sim.mut = Math.max(0, G.sim.mut - 1);
         setTimeout(() => G.sim && brief(G.d + 1, findSeed(G.d + 1)), 2100);
@@ -277,9 +288,9 @@ function onEvent(m) {
         G.phase = 'over';
         setRoom(den);
         const p = denPos();
-        G.x = p[0]; G.y = p[1]; rig.reset(...p);
-        $('overTitle').textContent = done ? `${done} szobán jutottatok át` : 'Az első szoba kifogott rajtatok';
-        $('overText').textContent = top > done ? `Hétszer torzult, ez lett belőle. A legjobbatok ${top} szoba.` : 'Hétszer torzult, ez lett belőle.';
+        G.x = p[0]; G.y = p[1]; rig.reset(...p, DOWN);
+        $('overTitle').textContent = `${done} szoba`;
+        $('overText').textContent = top > done ? `Legjobb: ${top}` : '';
         unnote(); show('over');
       }), 900);
       break;
@@ -289,12 +300,14 @@ function onEvent(m) {
 
 function hud() {
   if (!G.room) return;
-  $('hudRoom').textContent = `${G.d}. szoba`;
-  $('hudMut').textContent = `Torzulás ${G.mut || 0}/${MAX_MUT}`;
-  const res = G.room.kind === 'res';
-  if (!res) $('hudRole').textContent = G.bodyP === G.me ? 'Te mozogsz' : 'Te látsz';
-  $('noise').hidden = G.room.kind !== 'alvo';
-  $('noiseLabel').textContent = G.view && !G.micAny ? 'Zaj (lassan mozogjatok)' : 'Zaj';
+  const L = $('lives');
+  if (!L.children.length) L.append(...Array.from({ length: MAX_MUT }, () => document.createElement('i')));
+  [...L.children].forEach((e, i) => e.classList.toggle('shut', i >= MAX_MUT - (G.mut || 0)));
+  L.ariaLabel = `${MAX_MUT - (G.mut || 0)} élet`;
+  const on = G.phase === 'play';
+  $('noise').hidden = !on || G.room.kind !== 'alvo';
+  $('pips').hidden = !on || G.room.kind !== 'res';
+  $('hint').hidden = true;
 }
 
 // Állapot átvétele: a házigazdán közvetlenül, a vendégen hálózatról.
@@ -355,10 +368,11 @@ function tick(dt, now) {
   G.danger = (G.danger || 0) + (danger - (G.danger || 0)) * Math.min(1, dt * 6);
   const rate = 0.95 + 2.1 * G.danger;
   const was = G.heart;
-  G.heart = (G.heart + dt * rate) % 1;
+  G.heart = G.phase === 'link' ? Date.now() / 1050 % 1 : (G.heart + dt * rate) % 1;
   if (G.heart < was && playing) audio.sfx.heart(G.bodyP === G.me || res ? 0.35 + 0.65 * G.danger : 0.12 + 0.3 * G.danger);
   const pulse = Math.exp(-G.heart * 7) + 0.7 * Math.exp(-Math.abs(G.heart - 0.2) * 16);
 
+  G.zoom += (G.zoomTo - G.zoom) * (1 - Math.exp(-dt * (G.zoomTo > G.zoom ? 2.6 : 1.8)));
   draw(dt, now, Math.min(1, pulse), res);
 }
 
@@ -401,12 +415,20 @@ function draw(dt, now, pulse, res) {
   const room = G.room, v = G.view;
   const inGame = G.phase === 'play' || G.phase === 'clear';
   const close = !inGame;
-  let aim = null;
-  if (close) {
+  const half = asp < 1 && (G.phase === 'home' || G.phase === 'lobby' || G.phase === 'link');
+  let aim = null, eye;
+  if (half) {
+    rig.t = Date.now() / 1000 % 1000;               // a két fél együtt lélegzik és pislog
+    // Pontosan szembefordul, hogy a két telefonon a két fele összeérjen; a szeme az ujjat követi.
+    const p = inp.pointer, side = G.me ? -1 : 1;
+    aim = [0, -1];
+    eye = p.x || p.y ? norm((p.x / innerWidth - (G.me ? 0 : 1)) * 1.1, (0.36 - p.y / innerHeight) * 1.6, now) : [-side * 0.45 * (0.5 + 0.5 * Math.sin(now * 0.5)), -0.5];
+    if (G.phase === 'link') eye = [0, -0.4];
+  } else if (close) {
     const p = inp.pointer, ax = (p.x / innerWidth - 0.5) * 2, ay = (0.36 - p.y / innerHeight) * 2;
     aim = p.x || p.y ? norm(ax, ay, now) : norm(Math.sin(now * 0.4) * 0.8, -0.8 + 0.5 * Math.sin(now * 0.23), now);
   } else if (Math.hypot(v?.vx || 0, v?.vy || 0) < 0.2) aim = [Math.cos(rig.h), Math.sin(rig.h)];
-  rig.update(dt, G.x, G.y, G.z, inGame ? v?.vx || 0 : 0, inGame ? v?.vy || 0 : 0, G.mut || 0, aim);
+  rig.update(dt, G.x, G.y, G.z, inGame ? v?.vx || 0 : 0, inGame ? v?.vy || 0 : 0, G.mut || 0, aim, eye);
 
   // Lépések hangja
   const sp = Math.hypot(v?.vx || 0, v?.vy || 0);
@@ -414,55 +436,65 @@ function draw(dt, now, pulse, res) {
 
   const sh = calm.matches ? 0 : G.shake * 0.12;
   const jx = sh * Math.sin(now * 71), jy = sh * Math.sin(now * 83 + 1);
-  const o = { time: now, rig, pulse, hurt: G.hurt, fade: G.fade, lure: 1, grain: calm.matches ? 0 : 1 };
+  const o = { time: now, rig, pulse, hurt: G.hurt, near: G.danger * (0.25 + 0.5 * pulse), fade: G.fade, lure: 1, grain: calm.matches ? 0 : 1 };
   let breath = 0;
 
-  if (close) {
-    o.width = Math.max(2.7, 4 * asp);
-    if (asp > 1) o.width = 3 * asp;
-    const hh = o.width / 2 / asp;
-    o.cx = G.x + 0.02; o.cy = G.y - 0.15 - hh * (asp > 1 ? 0.05 : 0.5); o.tilt = 0.5;
-    if (asp > 1) o.cx = G.x - o.width * 0.17;
-    o.amb = 0.55;
-    o.lure = 1.15;
-    if (room.kind === 'res') o.islands = [[-2.5, 0, 1.1, now * 0.05], [2.5, 0, 1.1, 1], [0, 0, 0, 0]];
-    else { o.lamps = room.lamps.map(p => [p[0], p[1], 0.6]); }
-  } else if (res) {
+  // Közelkép: ezzel nyit minden szoba, és innen emelkedik fel a kamera.
+  const C = {};
+  if (half) {
+    C.width = 0.98; C.tilt = 0.98; C.cx = G.x + (G.me ? 1 : -1) * C.width / 2; C.cy = G.y - 0.22; C.amb = 0.42; C.lure = 0.6;
+  } else {
+    C.width = asp > 1 ? 2.6 * asp : Math.max(2.1, 3.6 * asp);
+    C.tilt = 0.72; C.amb = 0.6; C.lure = 0.7;
+    C.cx = G.x - (asp > 1 ? C.width * 0.17 : 0); C.cy = G.y - (asp > 1 ? 0.1 : C.width / asp * 0.17);
+  }
+  const P = { dark: 0 }, bare = room === den;
+  if (res) {
     const r = v?.r;
-    o.width = 5; o.cx = (G.me ? 2.5 : -2.5) + jx; o.cy = jy; o.tilt = 0.4; o.amb = 1.1; o.lure = 0.9;
-    const P = r ? r.p : [[0, 0.95], [0, 0.95]];
-    G.py = G.py || [0, 0];
-    P.forEach((p, i) => { G.py[i] += (p[0] - G.py[i]) * (G.me === 0 ? 1 : Math.min(1, dt * 22)); });
+    P.width = 5; P.cx = G.me ? 2.5 : -2.5; P.cy = 0; P.tilt = 0.4; P.amb = 1.1; P.lure = 0.9;
+    const pl = r ? r.p : [[0, 0.95], [0, 0.95]];
+    G.py = r && G.py ? G.py : [0, 0];
+    pl.forEach((p, i) => { G.py[i] += (p[0] - G.py[i]) * (G.me === 0 ? 1 : Math.min(1, dt * 22)); });
     const crack = r && !r.fl ? Math.max(0, 1 - r.h / 2.2) : 0;
     const jit = i => (r && r.s === i && !r.fl && !calm.matches ? crack * 0.04 * Math.sin(now * 60) : 0);
-    o.islands = [[-2.5 + jit(0), G.py[0], P[0][1], 0], [2.5 + jit(1), G.py[1], P[1][1], 2], [0, 0, 0, 0]];
+    if (crack && Math.random() < crack * dt * 40) dust.burst(G.x + (Math.random() - 0.5) * 1.4, G.y - 0.7, 0, STONE, 1, 0.5, 1.2);
+    o.islands = [[-2.5 + jit(0), G.py[0], pl[0][1], 0], [2.5 + jit(1), G.py[1], pl[1][1], 2], [0, 0, 0, 0]];
     const to = r ? (r.fl ? 1 - r.s : r.s) : 0;
-    const mine = r && (r.fl ? 1 - r.s === G.me : r.s === G.me);
-    const job = !r ? '' : `${r.fl ? (mine ? 'Húzd alá a sziklád' : 'Repül') : mine ? 'Pöccintsd át' : 'Készülj, neked dobja'}, ${r.c}/${room.need}`;
-    if ($('hudRole').textContent !== job) $('hudRole').textContent = job;
     o.lamps = [[to ? 2.5 : -2.5, G.py[to] + 0.8, 1.3, 1.1, 1.05, 0.85]];
-    if (r && r.c >= room.orbFrom) o.hazards = [[0, Math.sin(G.t * 1.15) * ((r?.hy || 4.5) - 1.4), 0.36, now]];
+    if (r) {
+      if (r.c >= room.orbFrom) o.hazards = [[0, Math.sin(G.t * 1.15) * ((r.hy || 4.5) - 1.4), 0.36, now]];
+      if (G.phase === 'play') {
+        [...$('pips').children].forEach((e, i) => e.classList.toggle('got', i < r.c));
+        // Az első két elkapásig a mozdulatot mutatja, szöveg nélkül.
+        const g = G.d > 3 || r.c > 1 ? '' : r.s === G.me && !r.fl ? (G.me ? 'balra' : 'jobbra') : 'huz';
+        $('hint').hidden = !g;
+        if (g && $('hint').dataset.g !== g) $('hint').dataset.g = g;
+      }
+    }
   } else {
-    const blind = G.bodyP === G.me;
-    if (blind) {
-      o.width = Math.max(3.3, 4.6 * asp); o.cx = G.x + jx; o.cy = G.y + jy; o.tilt = 0.32; o.blind = true; o.amb = 0.16; o.lure = 0.8;
+    const mover = G.bodyP === G.me && G.phase !== 'over' && !half, blind = mover && G.phase !== 'clear';
+    o.blind = blind;
+    if (mover) {
+      P.width = Math.max(3.3, 4.6 * asp); P.cx = G.x; P.cy = G.y; P.tilt = 0.32; P.dark = 1; P.amb = 0.16; P.lure = 0.8;
       const g = room.gates[0], dx = g.x - G.x, dy = g.y - G.y, l = Math.hypot(dx, dy) || 1;
-      o.warm = [dx / l, dy / l, 0, G.phase === 'play' ? 1 : 0];
+      if (blind) o.warm = [dx / l, dy / l, 0, G.phase === 'play' ? G.zoom : 0];
     } else {
-      const want = room.w + 0.7;
-      o.width = Math.max(want, 8.5 * asp);
-      const hh = o.width / 2 / asp;
-      const low = (room.kind === 'alvo' ? 0.115 : 0.07) * 2 * hh + 0.4;       // ennyit takar az alsó sáv
+      P.width = Math.max(room.w + 0.7, 8.5 * asp);
+      const hh = P.width / 2 / asp;
+      const low = (room.kind === 'alvo' ? 0.08 : 0.04) * 2 * hh + 0.4;       // ennyit takar az alsó sáv
       const loY = hh - low, hiY = room.h - hh + 0.07 * 2 * hh + 0.4;
       const cy = loY > hiY ? (loY + hiY) / 2 : Math.max(loY, Math.min(hiY, G.y));
       G.cy = G.cyRoom === room ? G.cy + (cy - G.cy) * Math.min(1, dt * 4) : cy;
       G.cyRoom = room;
-      o.cx = room.w / 2 + jx; o.cy = G.cy + jy; o.tilt = 0.2;
+      P.cx = room.w / 2; P.cy = G.cy; P.tilt = 0.2; P.amb = 1; P.lure = 1;
     }
-    o.hazards = Renderer.hazards(room, G.t);
-    o.gates = room.gates.map((g, i) => [g.x, g.y, v && v.g & (1 << i) ? 0 : 1]);
+    if (G.phase !== 'over' && !half) {
+      o.hazards = Renderer.hazards(room, G.t);
+      o.gates = room.gates.map((g, i) => [g.x, g.y, v && v.g & (1 << i) ? 0 : 1]);
+      for (const g of blind ? [] : o.gates) if (g[2] && Math.random() < dt * 7) dust.burst(g[0] + (Math.random() - 0.5) * 0.7, g[1] + (Math.random() - 0.5) * 0.7, 0.05, GREEN, 1, 0.35, 1.8, 0.014);
+    }
     o.lamps = room.lamps.map(p => [p[0], p[1], 0.62]);
-    if (v?.a) {
+    if (v?.a && inGame) {
       o.sleepers = v.a.map((a, i) => {
         const to = a[3] || a[2] > 0.4 ? Math.atan2(G.y - a[1], G.x - a[0]) : -0.6;
         const cur = G.ang[i] ?? to;
@@ -472,18 +504,33 @@ function draw(dt, now, pulse, res) {
         breath = Math.max(breath, (0.5 + 0.5 * Math.sin(now * (a[3] ? 7 : 1.4) + i)) * Math.max(0, 1 - D / 6) * (a[3] ? 0.5 : 0.16));
         return s;
       });
-      $('noiseBar').style.transform = `scaleX(${Math.min(1, v.v || 0).toFixed(3)})`;
+      $('noiseBar').style.transform = `scaleX(${Math.max(0.01, Math.min(1, v.v || 0)).toFixed(3)})`;
       $('noise').classList.toggle('loud', (v.v || 0) > 0.3);
-      const nl = v.mc ? 'Zaj' : 'Zaj, lassan mozogjatok';
-      if ($('noiseLabel').textContent !== nl) $('noiseLabel').textContent = nl;
     }
   }
-  if (G.phase === 'clear') { G.clearT += dt; o.fade = G.fade * Math.max(0, 1 - Math.max(0, G.clearT - 1.2) / 0.8); }
+  const k = inGame ? G.zoom * G.zoom * (3 - 2 * G.zoom) : 0, mix = (a, b) => a + (b - a) * k;
+  o.width = C.width * (P.width / C.width) ** k;                 // egyenletesnek látszó távolodás
+  const pan = (o.width - C.width) / (P.width - C.width || 1);   // a lény végig a képen marad
+  o.cx = C.cx + (P.cx - C.cx) * pan + jx; o.cy = C.cy + (P.cy - C.cy) * pan + jy;
+  o.sight = bare ? 0.5 : 0.78; o.fog = bare ? 0.12 : mix(0.2, 1); o.tilt = mix(C.tilt, P.tilt); o.amb = mix(C.amb, P.amb); o.lure = mix(C.lure, P.lure); o.dark = bare ? 0.88 : mix(0, P.dark);
+  if (G.phase === 'clear') { G.clearT += dt; o.fade = G.fade * Math.max(0, 1 - Math.max(0, G.clearT - 1.6) / 0.5); }
+
+  const lights = [[rig.lure[0], rig.lure[1], 0.10, 1.6, 0.8, 0.3]];
+  if (!o.blind) {
+    for (const p of o.lamps || []) lights.push([p[0], p[1], 0.05, 0.9, 0.9, 0.75]);
+    for (const p of o.gates || []) if (p[2]) lights.push([p[0], p[1], 0.05, 0.1, 1.2, 0.6]);
+  }
+  o.dots = dust.update(dt, now, { cx: o.cx, cy: o.cy, width: o.width, asp }, lights);
   audio.ambience(inGame ? (room.kind === 'alvo' ? 0.35 : 1) : 0.6, breath);
   R.render(o);
 }
 
 const norm = (x, y) => { const l = Math.hypot(x, y); return l > 1 ? [x / l, y / l] : l < 0.05 ? [0, -0.05] : [x, y]; };
+
+function fullscreen() {
+  if (pair || !matchMedia('(pointer: coarse)').matches || document.fullscreenElement) return;
+  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('portrait')).catch(() => {});
+}
 
 async function wake() {
   try { G.lock = await navigator.wakeLock?.request('screen'); } catch { /* nem támogatott */ }
@@ -500,19 +547,24 @@ addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 $('open').onclick = () => { audio.start(); audio.sfx.tap(); openRoom(); };
 $('joinForm').onsubmit = e => {
   e.preventDefault();
-  audio.start();
   const c = cleanCode($('codeIn').value);
-  if (c.length !== 5) { $('homeError').textContent = 'A kód 5 betű. A társad kijelzőjén látod.'; $('codeIn').focus(); return; }
+  if (G.link || c.length !== 5) return;
+  audio.start();
   $('homeError').textContent = '';
+  $('codeIn').blur();
   joinRoom(c);
 };
+$('codeIn').oninput = () => { if (cleanCode($('codeIn').value).length === 5) $('joinForm').requestSubmit(); };
+$('share').onclick = () => {
+  if (navigator.share) navigator.share({ title: 'Fél lény', url: G.url }).catch(() => {});
+  else navigator.clipboard?.writeText(G.url).then(() => note('Kimásolva', '', 900)).catch(() => {});
+};
 $('ready').onclick = onReady;
-$('leaveLobby').onclick = goHome;
-$('leaveOver').onclick = goHome;
+$('back').onclick = goHome;
 $('again').onclick = () => { audio.sfx.tap(); if (G.me === 0) newRun(); else G.link.send({ t: 'again' }); };
 $('mute').onclick = () => {
   audio.setMuted(!audio.isMuted());
-  $('mute').textContent = audio.isMuted() ? 'Hang be' : 'Hang ki';
+  $('mute').ariaPressed = String(!audio.isMuted());
 };
 inp.bindPointer($('scene'), fling);
 inp.bindKeys(() => fling(G.me ? -1 : 1, 0), pair ? new BroadcastChannel('fel-leny-keys-' + pair) : null);
@@ -528,10 +580,10 @@ function goHomeKeepHash() {
   const code = cleanCode(location.hash);
   setRoom(den);
   const p = denPos();
-  G.x = p[0]; G.y = p[1]; rig.reset(...p);
+  G.x = p[0]; G.y = p[1]; rig.reset(...p, DOWN);
   show('home');
   if (pair) { if (params.has('host')) openRoom(); else joinRoom(pair); return; }
   if (code.length === 5) { $('codeIn').value = code; joinRoom(code); }
 }
 
-if (params.has('teszt')) window.__game = { G, R, rig, inp, tick, audio };
+if (params.has('teszt')) window.__game = { onMsg, G, R, rig, inp, tick, audio };

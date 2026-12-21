@@ -1,0 +1,11 @@
+{
+  "name": "Fél lény",
+  "short_name": "Fél lény",
+  "lang": "hu",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#060d0f",
+  "theme_color": "#060d0f",
+  "icons": [{ "src": "ikon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}

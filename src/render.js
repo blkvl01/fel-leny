@@ -8,10 +8,16 @@ export class Renderer {
     if (!gl) throw new Error('webgl');
     if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('webgl');
     gl.getExtension('OES_texture_float_linear');
-    gl.bindVertexArray(gl.createVertexArray());
+    this.vao = gl.createVertexArray();
+    this.dots = gl.createVertexArray();
+    this.dotBuf = gl.createBuffer();
+    gl.bindVertexArray(this.dots);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dotBuf);
+    for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16); }
+    gl.bindVertexArray(this.vao);
     this.p = {};
-    this.src = { height: S.FS_HEIGHT, tex: S.FS_TEX, field: S.FS_FIELD, vis: S.FS_VIS, main: S.FS_MAIN, down: S.FS_DOWN, up: S.FS_UP, out: S.FS_OUT };
-    this.raw = Object.entries(this.src).map(([k, fs]) => [k, this.compile(fs)]);
+    this.src = { height: S.FS_HEIGHT, tex: S.FS_TEX, field: S.FS_FIELD, vis: S.FS_VIS, main: S.FS_MAIN, down: S.FS_DOWN, up: S.FS_UP, out: S.FS_OUT, dot: S.FS_DOT };
+    this.raw = Object.entries(this.src).map(([k, fs]) => [k, this.compile(fs, k === 'dot' ? S.VS_DOT : S.VS)]);
     this.par = gl.getExtension('KHR_parallel_shader_compile');
   }
 
@@ -34,9 +40,9 @@ export class Renderer {
     if (this.room) this.setRoom(this.room);
   }
 
-  compile(fs) {
+  compile(fs, vs) {
     const gl = this.gl, p = gl.createProgram();
-    for (const [type, src] of [[gl.VERTEX_SHADER, S.VS], [gl.FRAGMENT_SHADER, fs]]) {
+    for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
       const s = gl.createShader(type);
       gl.shaderSource(s, src); gl.compileShader(s);
       gl.attachShader(p, s);
@@ -163,7 +169,8 @@ export class Renderer {
   adapt(ms) {
     if (!this.live) return;
     if (ms > 24) { this.slow++; this.fast = 0; } else if (ms < 17.6) { this.fast++; this.slow = Math.max(0, this.slow - 1); }
-    if (this.slow > 24 && this.scale > 0.45) { this.scale = Math.max(0.45, this.scale * 0.86); this.slow = 0; this.ceil = this.scale; }
+    // Egyből a mért időhöz ugrik, így gyenge telefonon sem akadozik másodpercekig.
+    if (this.slow > 10 && this.scale > 0.45) { this.scale = Math.max(0.45, this.scale * Math.max(0.7, Math.min(0.9, Math.sqrt(19 / ms)))); this.slow = 0; }
     if (this.fast > 600 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.08); this.fast = 0; }
   }
 
@@ -171,12 +178,12 @@ export class Renderer {
   render(v) {
     if (!this.live) return;
     this.resize();
-    const { rw, rh } = this;
+    const gl = this.gl, { rw, rh } = this;
     const hx = v.width / 2, hy = hx * (rh / rw);
     const D = v.width * 1.75;
     const tilt = v.tilt ?? 0.3;
     const cam = [v.cx, v.cy - D * Math.sin(tilt), D * Math.cos(tilt)];
-    const mx = hx * 1.22 + 0.6, my = hy * 1.32 + 0.9;
+    const mx = hx * 1.22 + 0.6 + tilt * 0.6, my = hy * (1.1 + tilt) + 0.9;
     const R = [v.cx - mx, v.cy - my, mx * 2, my * 2];
     const voidMode = !!v.islands;
 
@@ -226,12 +233,24 @@ export class Renderer {
     this.draw(this.p.main, this.hdr, {
       uR: R, uF: this.field.tex, uV: this.vis.tex, uFa: this.floor[0], uFn: this.floor[1], uWa: this.wall[0], uWn: this.wall[1], uTa: this.top[0], uTn: this.top[1],
       uRes: [rw, rh], uCam: cam, uCamT: [v.cx, v.cy, 0], uHalf: [hx, hy], uTime: v.time % 1000, uDist: D,
-      uLP: LP, uLC: LC, uVoid: voidMode ? 1 : 0, uBlind: v.blind ? 1 : 0, uH: voidMode ? 0 : 0.8, uAmb: v.amb ?? 1,
+      uLP: LP, uLC: LC, uVoid: voidMode ? 1 : 0, uBlind: v.blind ? 1 : 0, uDark: v.dark ?? 0, uSight: v.sight ?? 0.78, uFog: v.fog ?? 1, uHd: [Math.cos(rig.h), Math.sin(rig.h)], uH: voidMode ? 0 : 0.8, uAmb: v.amb ?? 1,
       uB: rig.B, uNB: rig.nb, uLa: rig.A, uLb: rig.Z, uNL: rig.nl, uE: rig.E, uNE: rig.ne, uBound: rig.bound,
-      uLure: [...rig.lure, 0.062], uLook: [rig.look[0], rig.look[1], 0], uPulse: v.pulse, uHurt: v.hurt || 0,
+      uLure: [...rig.lure, 0.062], uLook: [rig.look[0], rig.look[1], 0], uPulse: v.pulse, uBlink: rig.blink, uHurt: v.hurt || 0,
       uG: g, uNG: (v.gates || []).length, uSl: sl, uSw: sw, uNS: (v.sleepers || []).length, uHz: hz, uNH: nh,
       uWarm: v.warm || [0, 0, 0, 0],
     });
+
+    if (v.dots?.n) {
+      gl.bindVertexArray(this.dots);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dotBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, v.dots.data, gl.DYNAMIC_DRAW, 0, v.dots.n * 8);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.hdr.fb);
+      this.set(this.p.dot, { uCam: cam, uCamT: [v.cx, v.cy, 0], uHalf: [hx, hy], uRes: [rw, rh], uDist: D });
+      gl.drawArrays(gl.POINTS, 0, v.dots.n);
+      gl.disable(gl.BLEND);
+      gl.bindVertexArray(this.vao);
+    }
 
     let src = this.hdr;
     this.mips.forEach((m, i) => { this.draw(this.p.down, m, { uS: src.tex, uPx: [1 / src.w, 1 / src.h], uTh: i ? 0 : 0.55 }); src = m; });
@@ -239,7 +258,7 @@ export class Renderer {
       this.draw(this.p.up, this.ups[i], { uS: src.tex, uT: this.mips[i].tex, uPx: [1 / src.w, 1 / src.h], uRes: [this.ups[i].w, this.ups[i].h] });
       src = this.ups[i];
     }
-    this.draw(this.p.out, null, { uS: this.hdr.tex, uBl: src.tex, uRes: [this.canvas.width, this.canvas.height], uTime: v.time % 100, uFade: v.fade ?? 1, uGrain: v.grain ?? 1 });
+    this.draw(this.p.out, null, { uS: this.hdr.tex, uBl: src.tex, uRes: [this.canvas.width, this.canvas.height], uTime: v.time % 100, uFade: v.fade ?? 1, uGrain: v.grain ?? 1, uPx: [1 / rw, 1 / rh], uLid: v.grain ?? 1, uHurt: v.hurt || 0, uNear: v.near || 0 });
   }
 
   static hazards(room, t) {

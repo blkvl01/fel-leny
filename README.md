@@ -35,15 +35,19 @@ Nincs build és nincs külső programkönyvtár.
 | `src/net.js` | WebRTC; az egymásra találáshoz a nyilvános PeerJS-közvetítőt használja |
 | `src/render.js`, `src/shaders.js` | WebGL2: kőtextúrák, lágy árnyék, sugárkövetett falak és lény |
 | `src/rig.js` | a lény járása és torzulásai |
+| `src/dust.js` | lebegő por és szikrák |
 | `src/main.js`, `src/input.js`, `src/audio.js`, `src/qr.js` | képernyők, döntés és mikrofon, hang, QR-kód |
 
 A mikrofon jelét csak a telefon méri, a hangerő számértéke megy át a társhoz, hang nem.
 
 ## Látvány
 
-- **Szín:** sötét petrol és csontszín, borostyán a lény fénye. Zöld csak a cél, vörös csak a veszély.
+- **Fél lény:** a kezdőképen mindkét telefon a lény egyik felét mutatja. Egymás mellé téve összeér, és a két fél együtt pislog.
+- **Nincs panel és magyarázat:** a felület a jeleneten áll. Szöveg csak ott van, ahol a kép nem mondja el a szabályt. Két lámpás jelzi, ki van kész, hét szem számolja a torzulásokat.
+- **Vágás helyett szemhéj és kamera:** minden szoba a lény közelképével nyit, onnan emelkedik fel a kamera. Szerepcserekor lecsukódik a szem.
+- **Szín:** sötét petrol és csontszín, borostyán a lény fénye. Zöld csak a cél, vörös csak a veszély, a kő mohája sem zöld.
 - **Betű:** Anybody, mert a szélessége változtatható: a cím ugyanúgy torzul, mint a lény.
-- **Sötét téma:** a játék a fényről és a vakságról szól, ezért nincs világos változata.
+- **Telefon:** a felbontás a képkockaidőhöz igazodik, az első koppintás teljes képernyőre vált, ahol a böngésző engedi. A kezdőképernyőre is kitehető.
 
 ## Ellenőrzés
 

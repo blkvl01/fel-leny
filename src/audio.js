@@ -77,6 +77,7 @@ export const sfx = {
   wake() { tone(52, 88, 1.1, 0.7, 'sawtooth'); burst(240, 0.8, 1.1, 2.2); },
   throw() { burst(1600, 0.7, 0.28, 0.9); tone(240, 520, 0.22, 0.14); },
   catch(n = 0) { const f = 220 * 2 ** (((n * 2) % 12) / 12); tone(f, f, 0.5, 0.26, 'triangle'); tone(90, 50, 0.16, 0.5); burst(700, 0.8, 0.1, 0.9); },
+  link() { [146.8, 220, 293.7].forEach((f, i) => tone(f, f * 1.003, 1.6, 0.16, 'triangle', i * 0.16)); },
   tap() { tone(330, 300, 0.09, 0.14, 'triangle'); },
 };
 

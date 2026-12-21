@@ -4,11 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Fél lény</title>
-<meta name="description" content="Kétszemélyes játék két telefonra. Egy lényt irányítotok ketten: az egyikőtök lát, a másik mozog.">
-<meta name="theme-color" content="#081214">
+<meta name="description" content="Játék két telefonra. Egyikőtök lát, a másik mozog.">
+<meta name="theme-color" content="#060d0f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta property="og:title" content="Fél lény">
-<meta property="og:description" content="Két telefon, egy lény. Az egyikőtök lát, a másik mozog.">
-<link rel="icon" href="data:,">
+<meta property="og:image" content="https://blkvl01.github.io/fel-leny/ikon.png">
+<link rel="icon" href="ikon.png">
+<link rel="apple-touch-icon" href="ikon.png">
+<link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anybody:wdth,wght@50..150,400..900&display=swap">
@@ -18,65 +23,53 @@
 <canvas id="scene" aria-label="A játék képe"></canvas>
 
 <header id="top">
-  <div id="hud" hidden>
-    <span id="hudRoom"></span>
-    <span id="hudMut"></span>
-  </div>
-  <button id="mute" type="button">Hang ki</button>
+  <button id="back" class="icon" type="button" aria-label="Kilépés" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg></button>
+  <div id="hud" hidden><div id="lives" role="img"></div></div>
+  <button id="mute" class="icon" type="button" aria-label="Hang" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 19V5L7.5 9.5z"/><path class="on" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="off" d="m16 9.5 5 5m0-5-5 5"/></svg></button>
 </header>
 
 <main>
   <section id="home">
     <h1 aria-label="Fél lény"><span class="t1" aria-hidden="true">Fél</span><span class="t2" aria-hidden="true">lény</span></h1>
-    <p>Két telefon, egy lény. Az egyikőtök lát, a másik mozog.</p>
-    <button id="open" class="main" type="button">Szoba nyitása</button>
     <form id="joinForm" novalidate>
-      <label for="codeIn">Kód a társadtól</label>
-      <div class="row">
-        <input id="codeIn" name="code" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-describedby="homeError">
-        <button id="join" type="submit">Belépés</button>
-      </div>
+      <button id="open" class="lit" type="button">Új szoba</button>
+      <input id="codeIn" name="code" maxlength="5" placeholder="Kód" aria-label="A társad kódja" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-describedby="homeError">
       <p id="homeError" class="error" role="alert"></p>
     </form>
-    <a id="onePc" href="ketto.html">Kipróbálom egy gépen, billentyűzettel</a>
+    <a id="onePc" href="ketto.html">Egy gépen</a>
   </section>
 
   <section id="lobby" hidden>
-    <h2>A társad olvassa be</h2>
     <div id="qr"></div>
-    <p>vagy írja be a kódot</p>
-    <p id="code"></p>
-    <p id="lobbyState" role="status"></p>
-    <button id="leaveLobby" type="button">Kilépés</button>
+    <button id="share" type="button" aria-label="Meghívó küldése"><span id="code"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m-4 4 4-4 4 4M6 12v8h12v-8"/></svg></button>
+    <p id="lobbyState" class="error" role="status"></p>
   </section>
 
   <section id="brief" hidden>
-    <p id="briefRoom"></p>
     <h2 id="briefTitle"></h2>
+    <p id="briefText"></p>
     <div id="pairArt" hidden aria-hidden="true"><i></i><i></i><b></b></div>
-    <div id="briefText"></div>
-    <p id="briefTip"></p>
-    <button id="ready" class="main" type="button">Kész vagyok</button>
+    <div id="lights"><button id="ready" type="button">Kész</button><i id="peer" role="img" aria-label="A társad még nincs kész"></i></div>
   </section>
 
   <section id="over" hidden>
     <h2 id="overTitle"></h2>
     <p id="overText"></p>
-    <button id="again" class="main" type="button">Új lény</button>
-    <button id="leaveOver" type="button">Kilépés</button>
+    <button id="again" class="lit" type="button">Újra</button>
   </section>
 
   <section id="fail" hidden>
-    <h2>Ez a böngésző nem tudja kirajzolni a játékot</h2>
-    <p>WebGL 2 kell hozzá. Frissítsd a böngészőt, vagy nyisd meg Chrome-ban, illetve Safariban.</p>
+    <h2>Ez a böngésző nem tudja kirajzolni</h2>
+    <p>WebGL 2 kell hozzá. Frissítsd, vagy nyisd meg Chrome-ban vagy Safariban.</p>
   </section>
 </main>
 
 <div id="note" role="status" hidden><strong id="noteTitle"></strong><span id="noteText"></span></div>
 
 <footer id="bottom">
-  <div id="noise" hidden><span id="noiseLabel">Zaj</span><div class="meter"><i id="noiseBar"></i></div></div>
-  <span id="hudRole"></span>
+  <div id="hint" hidden aria-hidden="true"><b></b></div>
+  <div id="pips" role="img" hidden></div>
+  <div id="noise" role="img" aria-label="Zaj" hidden><i id="noiseBar"></i></div>
 </footer>
 
 <script type="module" src="src/main.js"></script>
