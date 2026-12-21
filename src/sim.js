@@ -19,7 +19,7 @@ export class Sim {
     this.d = d;
     this.room = makeRoom(d, seed);
     this.t = 0;
-    this.freeze = 0.8;
+    this.freeze = 1.3;           // amíg a kamera felemelkedik
     this.inv = 1;
     this.done = false;
     this.vx = this.vy = this.z = 0;

@@ -5,10 +5,12 @@ export const tilt = { on: false, x: 0, y: 0, raw: null, zero: null };
 
 export async function askTilt() {
   const D = window.DeviceOrientationEvent;
-  if (!D || tilt.bound) return;
+  if (!D || tilt.granted) return;
+  // Az engedély nélküli böngésző egyszerűen nem küld eseményt, ezért a válasz bármi lehet, figyelni akkor is érdemes.
   if (typeof D.requestPermission === 'function') {
-    try { if (await D.requestPermission() !== 'granted') return; } catch { return; }
-  }
+    try { tilt.granted = await D.requestPermission() === 'granted'; } catch { /* nem kérhető */ }
+  } else tilt.granted = true;
+  if (tilt.bound) return;
   tilt.bound = true;
   addEventListener('deviceorientation', e => {
     if (e.beta === null || e.gamma === null) return;
